@@ -1,6 +1,7 @@
 // components/NamePromptModal.tsx
 import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -13,14 +14,12 @@ import {
 
 interface NamePromptModalProps {
   visible: boolean;
-  /** Заголовок модалки, например «Название маркера» */
   title: string;
-  /** Начальное значение поля (при переименовании) */
   initialValue?: string;
-  /** Подтверждение. Пустая строка допустима — тогда название не задаётся. */
   onSubmit: (value: string) => void;
-  /** Отмена (крестик, кнопка «Отмена», тап по фону) */
   onCancel: () => void;
+  /** Пока true — кнопки заблокированы, «Сохранить» показывает спиннер. */
+  isSubmitting?: boolean;
 }
 
 export default function NamePromptModal({
@@ -29,10 +28,10 @@ export default function NamePromptModal({
   initialValue = '',
   onSubmit,
   onCancel,
+  isSubmitting = false,
 }: NamePromptModalProps) {
   const [value, setValue] = useState(initialValue);
 
-  // Сбрасываем поле при каждом открытии модалки
   useEffect(() => {
     if (visible) {
       setValue(initialValue);
@@ -40,7 +39,13 @@ export default function NamePromptModal({
   }, [visible, initialValue]);
 
   const handleSubmit = () => {
-    onSubmit(value.trim());
+    if (isSubmitting) return;
+    onSubmit(value);
+  };
+
+  const handleCancel = () => {
+    if (isSubmitting) return;
+    onCancel();
   };
 
   return (
@@ -48,17 +53,12 @@ export default function NamePromptModal({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onCancel}
+      onRequestClose={handleCancel}
     >
       <KeyboardAvoidingView
-        style={styles.backdrop}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.backdrop}
       >
-        <TouchableOpacity
-          style={StyleSheet.absoluteFill}
-          activeOpacity={1}
-          onPress={onCancel}
-        />
         <View style={styles.card}>
           <Text style={styles.title}>{title}</Text>
           <TextInput
@@ -68,22 +68,34 @@ export default function NamePromptModal({
             placeholder="Введите название"
             placeholderTextColor="#999"
             autoFocus
-            maxLength={60}
-            returnKeyType="done"
+            editable={!isSubmitting}
             onSubmitEditing={handleSubmit}
+            returnKeyType="done"
           />
           <View style={styles.actions}>
             <TouchableOpacity
               style={[styles.button, styles.cancelButton]}
-              onPress={onCancel}
+              onPress={handleCancel}
+              disabled={isSubmitting}
+              accessibilityLabel="Отмена"
             >
-              <Text style={styles.cancelText}>Отмена</Text>
+              <Text style={styles.cancelButtonText}>Отмена</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.button, styles.submitButton]}
+              style={[
+                styles.button,
+                styles.submitButton,
+                isSubmitting && styles.submitButtonDisabled,
+              ]}
               onPress={handleSubmit}
+              disabled={isSubmitting}
+              accessibilityLabel="Сохранить"
             >
-              <Text style={styles.submitText}>Сохранить</Text>
+              {isSubmitting ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.submitButtonText}>Сохранить</Text>
+              )}
             </TouchableOpacity>
           </View>
         </View>
@@ -95,7 +107,7 @@ export default function NamePromptModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
@@ -106,45 +118,57 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     borderRadius: 12,
     padding: 20,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
   },
   title: {
     fontSize: 18,
     fontWeight: 'bold',
     marginBottom: 12,
+    textAlign: 'center',
   },
   input: {
     borderWidth: 1,
-    borderColor: '#ddd',
+    borderColor: '#ccc',
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 16,
     marginBottom: 16,
+    color: '#000',
   },
   actions: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
+    justifyContent: 'space-between',
+    gap: 12,
   },
   button: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    flex: 1,
+    paddingVertical: 12,
     borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelButton: {
     backgroundColor: '#eee',
   },
-  cancelText: {
+  cancelButtonText: {
     color: '#333',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '600',
   },
   submitButton: {
     backgroundColor: '#1976D2',
   },
-  submitText: {
+  submitButtonDisabled: {
+    opacity: 0.6,
+  },
+  submitButtonText: {
     color: '#fff',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '600',
   },
 });

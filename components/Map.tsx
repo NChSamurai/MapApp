@@ -1,13 +1,17 @@
 // components/Map.tsx
-import React, { useCallback, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import MapView, {
-  Marker,
-  LongPressEvent,
-  PROVIDER_GOOGLE,
-} from 'react-native-maps';
+import React, { useCallback, useState } from 'react';
+import {
+  ActivityIndicator,
+  Linking,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import MapView, { Marker, LongPressEvent } from 'react-native-maps';
 import { useRouter } from 'expo-router';
-import { useMarkers } from '../context/MarkersContext';
+import { useDatabase } from '../contexts/DatabaseContext';
+import { useLocation } from '../contexts/LocationContext';
 import { showError } from '../utils/showError';
 import NamePromptModal from './NamePromptModal';
 
@@ -17,47 +21,43 @@ interface PendingCoords {
 }
 
 export default function Map() {
-  const mapRef = useRef<MapView>(null);
   const router = useRouter();
-  const { markers, addMarker } = useMarkers();
-
-  // Координаты «ожидающего» маркера, для которого сейчас вводится название.
-  // null — модалка закрыта.
+  const { markers, addMarker } = useDatabase();
+  const { errorMsg, isLoading: isLocating } = useLocation();
   const [pendingCoords, setPendingCoords] = useState<PendingCoords | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Долгое нажатие по карте → запоминаем координаты и открываем модалку ввода названия
   const handleLongPress = useCallback((event: LongPressEvent) => {
     const { latitude, longitude } = event.nativeEvent.coordinate;
     setPendingCoords({ latitude, longitude });
   }, []);
 
-  // Подтвердили название (или оставили пустым) — создаём маркер
   const handleNameSubmit = useCallback(
-    (title: string) => {
+    async (title: string) => {
       if (!pendingCoords) return;
+      setIsSaving(true);
       try {
-        addMarker(
+        await addMarker(
           pendingCoords.latitude,
           pendingCoords.longitude,
-          title || undefined,
+          title.trim() || null,
         );
-      } catch (e) {
-        showError('Не удалось добавить маркер', e);
-      } finally {
         setPendingCoords(null);
+      } catch (e) {
+        showError('Не удалось создать маркер', e);
+      } finally {
+        setIsSaving(false);
       }
     },
     [pendingCoords, addMarker],
   );
 
-  // Отменили ввод — маркер не создаём
   const handleNameCancel = useCallback(() => {
     setPendingCoords(null);
   }, []);
 
-  // Тап по маркеру → переход на экран деталей
   const handleMarkerPress = useCallback(
-    (id: string) => {
+    (id: number) => {
       try {
         router.push(`/marker/${id}`);
       } catch (e) {
@@ -67,23 +67,21 @@ export default function Map() {
     [router],
   );
 
+  const handleOpenSettings = useCallback(() => {
+    Linking.openSettings().catch((e) =>
+      showError('Не удалось открыть настройки', e),
+    );
+  }, []);
+
   return (
     <View style={styles.container}>
       <MapView
-        ref={mapRef}
-        style={StyleSheet.absoluteFill}
-        provider={PROVIDER_GOOGLE}
-        initialRegion={{
-          latitude: 55.751244,
-          longitude: 37.618423,
-          latitudeDelta: 0.0922,
-          longitudeDelta: 0.0421,
-        }}
+        style={styles.map}
         onLongPress={handleLongPress}
-        onMapReady={() => console.log('[Map] onMapReady')}
-        onMapLoaded={() => console.log('[Map] onMapLoaded')}
         showsUserLocation
         showsMyLocationButton
+        onMapReady={() => console.log('[Map] ready')}
+        onMapLoaded={() => console.log('[Map] loaded')}
       >
         {markers.map((marker) => (
           <Marker
@@ -92,22 +90,40 @@ export default function Map() {
               latitude: marker.latitude,
               longitude: marker.longitude,
             }}
-            title={marker.title ?? 'Маркер'}
-            description={
-              marker.images.length > 0
-                ? `Изображений: ${marker.images.length}`
-                : 'Нет изображений'
-            }
+            title={marker.title ?? 'Маркер без названия'}
             onPress={() => handleMarkerPress(marker.id)}
           />
         ))}
       </MapView>
 
+      {errorMsg && (
+        <View style={styles.locationBanner}>
+          <Text style={styles.locationBannerText} numberOfLines={2}>
+            {errorMsg}
+          </Text>
+          <TouchableOpacity
+            style={styles.locationBannerButton}
+            onPress={handleOpenSettings}
+          >
+            <Text style={styles.locationBannerButtonText}>Настройки</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {!errorMsg && isLocating && (
+        <View style={styles.locatingBadge}>
+          <ActivityIndicator size="small" color="#1976D2" />
+          <Text style={styles.locatingBadgeText}>Определяем местоположение…</Text>
+        </View>
+      )}
+
       <NamePromptModal
         visible={pendingCoords !== null}
         title="Название маркера"
+        initialValue=""
         onSubmit={handleNameSubmit}
         onCancel={handleNameCancel}
+        isSubmitting={isSaving}
       />
     </View>
   );
@@ -116,5 +132,62 @@ export default function Map() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  map: {
+    flex: 1,
+  },
+  locationBanner: {
+    position: 'absolute',
+    top: 12,
+    left: 12,
+    right: 12,
+    backgroundColor: '#fff',
+    borderRadius: 10,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  locationBannerText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#444',
+    marginRight: 8,
+  },
+  locationBannerButton: {
+    backgroundColor: '#1976D2',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  locationBannerButtonText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  locatingBadge: {
+    position: 'absolute',
+    bottom: 24,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  locatingBadgeText: {
+    marginLeft: 8,
+    fontSize: 13,
+    color: '#444',
   },
 });

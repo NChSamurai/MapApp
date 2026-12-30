@@ -1,5 +1,5 @@
 // app/marker/[id].tsx
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,10 +11,11 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { useMarkers } from '../../context/MarkersContext';
+import { useDatabase } from '../../contexts/DatabaseContext';
 import { showError } from '../../utils/showError';
 import { ImageTile, EmptyImages } from '../../components/ImageList';
 import NamePromptModal from '../../components/NamePromptModal';
+import type { MarkerImage } from '../../types';
 
 export default function MarkerDetailsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -22,14 +23,38 @@ export default function MarkerDetailsScreen() {
   const {
     getMarkerById,
     addImage,
-    removeImage,
+    deleteImage,
     renameMarker,
-    removeMarker,
-  } = useMarkers();
+    deleteMarker,
+    getMarkerImages,
+  } = useDatabase();
+
+  const markerId = id ? Number(id) : NaN;
+  const marker = Number.isFinite(markerId) ? getMarkerById(markerId) : undefined;
+
+  const [images, setImages] = useState<MarkerImage[]>([]);
+  const [isLoadingImages, setIsLoadingImages] = useState(true);
   const [isPicking, setIsPicking] = useState(false);
   const [isRenameOpen, setIsRenameOpen] = useState(false);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  const marker = id ? getMarkerById(id) : undefined;
+  const loadImages = useCallback(async () => {
+    if (!Number.isFinite(markerId)) return;
+    try {
+      setIsLoadingImages(true);
+      const rows = await getMarkerImages(markerId);
+      setImages(rows);
+    } catch (e) {
+      showError('Не удалось загрузить изображения', e);
+    } finally {
+      setIsLoadingImages(false);
+    }
+  }, [markerId, getMarkerImages]);
+
+  useEffect(() => {
+    loadImages();
+  }, [loadImages]);
 
   const handleGoBack = useCallback(() => {
     try {
@@ -58,9 +83,7 @@ export default function MarkerDetailsScreen() {
         quality: 0.8,
       });
 
-      if (result.canceled) {
-        return;
-      }
+      if (result.canceled) return;
 
       const asset = result.assets[0];
       if (!asset?.uri) {
@@ -68,34 +91,37 @@ export default function MarkerDetailsScreen() {
         return;
       }
 
-      addImage(marker.id, asset.uri);
+      await addImage(marker.id, asset.uri);
+      await loadImages();
     } catch (e) {
       showError('Не удалось добавить изображение', e);
     } finally {
       setIsPicking(false);
     }
-  }, [marker, addImage]);
+  }, [marker, addImage, loadImages]);
 
   const handleRemoveImage = useCallback(
-    (imageId: string) => {
-      if (!marker) return;
+    async (imageId: number) => {
       try {
-        removeImage(marker.id, imageId);
+        await deleteImage(imageId);
+        await loadImages();
       } catch (e) {
         showError('Не удалось удалить изображение', e);
       }
     },
-    [marker, removeImage],
+    [deleteImage, loadImages],
   );
 
   const handleRenameSubmit = useCallback(
-    (title: string) => {
+    async (title: string) => {
       if (!marker) return;
+      setIsRenaming(true);
       try {
-        renameMarker(marker.id, title);
+        await renameMarker(marker.id, title.trim() || null);
       } catch (e) {
         showError('Не удалось переименовать маркер', e);
       } finally {
+        setIsRenaming(false);
         setIsRenameOpen(false);
       }
     },
@@ -112,18 +138,21 @@ export default function MarkerDetailsScreen() {
         {
           text: 'Удалить',
           style: 'destructive',
-          onPress: () => {
+          onPress: async () => {
+            setIsDeleting(true);
             try {
-              removeMarker(marker.id);
+              await deleteMarker(marker.id);
               router.back();
             } catch (e) {
               showError('Не удалось удалить маркер', e);
+            } finally {
+              setIsDeleting(false);
             }
           },
         },
       ],
     );
-  }, [marker, removeMarker, router]);
+  }, [marker, deleteMarker, router]);
 
   if (!marker) {
     return (
@@ -142,8 +171,8 @@ export default function MarkerDetailsScreen() {
   return (
     <View style={styles.container}>
       <FlatList
-        data={marker.images}
-        keyExtractor={(item) => item.id}
+        data={images}
+        keyExtractor={(item) => String(item.id)}
         numColumns={2}
         columnWrapperStyle={styles.row}
         contentContainerStyle={styles.content}
@@ -158,6 +187,7 @@ export default function MarkerDetailsScreen() {
                   style={styles.renameButton}
                   onPress={() => setIsRenameOpen(true)}
                   accessibilityLabel="Переименовать маркер"
+                  disabled={isRenaming || isDeleting}
                 >
                   <Text style={styles.renameButtonText}>✏️</Text>
                 </TouchableOpacity>
@@ -169,14 +199,14 @@ export default function MarkerDetailsScreen() {
                 Долгота: {marker.longitude.toFixed(6)}
               </Text>
               <Text style={styles.imagesCount}>
-                Изображений: {marker.images.length}
+                Изображений: {images.length}
               </Text>
             </View>
 
             <TouchableOpacity
               style={[styles.addButton, isPicking && styles.addButtonDisabled]}
               onPress={handleAddImage}
-              disabled={isPicking}
+              disabled={isPicking || isDeleting}
               accessibilityLabel="Добавить изображение"
             >
               {isPicking ? (
@@ -187,17 +217,30 @@ export default function MarkerDetailsScreen() {
             </TouchableOpacity>
           </>
         }
-        ListEmptyComponent={<EmptyImages />}
+        ListEmptyComponent={
+          isLoadingImages ? (
+            <View style={styles.imagesLoader}>
+              <ActivityIndicator color="#1976D2" />
+            </View>
+          ) : (
+            <EmptyImages />
+          )
+        }
         renderItem={({ item }) => (
           <ImageTile image={item} onRemove={handleRemoveImage} />
         )}
         ListFooterComponent={
           <TouchableOpacity
-            style={styles.deleteButton}
+            style={[styles.deleteButton, isDeleting && styles.deleteButtonDisabled]}
             onPress={handleDeleteMarker}
+            disabled={isDeleting}
             accessibilityLabel="Удалить маркер"
           >
-            <Text style={styles.deleteButtonText}>Удалить маркер</Text>
+            {isDeleting ? (
+              <ActivityIndicator color="#d32f2f" />
+            ) : (
+              <Text style={styles.deleteButtonText}>Удалить маркер</Text>
+            )}
           </TouchableOpacity>
         }
       />
@@ -207,7 +250,11 @@ export default function MarkerDetailsScreen() {
         title="Название маркера"
         initialValue={marker.title ?? ''}
         onSubmit={handleRenameSubmit}
-        onCancel={() => setIsRenameOpen(false)}
+        onCancel={() => {
+          if (isRenaming) return;
+          setIsRenameOpen(false);
+        }}
+        isSubmitting={isRenaming}
       />
     </View>
   );
@@ -308,6 +355,10 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
+  imagesLoader: {
+    paddingVertical: 32,
+    alignItems: 'center',
+  },
   deleteButton: {
     marginTop: 16,
     marginBottom: 8,
@@ -317,6 +368,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#d32f2f',
     backgroundColor: '#fff',
+  },
+  deleteButtonDisabled: {
+    opacity: 0.6,
   },
   deleteButtonText: {
     color: '#d32f2f',

@@ -7,18 +7,14 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { MarkerImage } from '../types';
+import type { MarkerImage } from '../types';
 
-/**
- * Одна ячейка изображения с кнопкой удаления.
- * Используется внутри FlatList на экране деталей маркера.
- */
 export function ImageTile({
   image,
   onRemove,
 }: {
   image: MarkerImage;
-  onRemove: (imageId: string) => void;
+  onRemove: (imageId: number) => void;
 }) {
   return (
     <View style={styles.item}>
